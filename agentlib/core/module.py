@@ -15,13 +15,15 @@ from typing import (
     TypeVar,
     Optional,
     get_type_hints,
+    get_args,
     Type,
 )
 
 import pydantic
 from pydantic import field_validator, ConfigDict, BaseModel, Field, PrivateAttr
 from pydantic.json_schema import GenerateJsonSchema
-from pydantic_core import core_schema
+from pydantic_core import PydanticCustomError, core_schema
+from pydantic_core.core_schema import ErrorType
 
 import agentlib.core.logging_ as agentlib_logging
 from agentlib.core import datamodels
@@ -338,6 +340,16 @@ class BaseModuleConfig(BaseModel):
                         "expected": f"a valid Field name. Field '{error['loc'][0]}' does "
                         f"not exist. Did you mean any of {suggestions}?"
                     }
+
+        # from_exception_data only accepts the error types that are known to
+        # pydantic-core. Others, such as the path_not_file error of FilePath,
+        # are passed as custom errors so that the rebuild does not fail.
+        known_error_types = frozenset(get_args(ErrorType))
+        for error in error_list:
+            if error["type"] not in known_error_types:
+                error["type"] = PydanticCustomError(
+                    error["type"], error["msg"], error.get("ctx")
+                )
 
         return pydantic.ValidationError.from_exception_data(
             title=title, line_errors=error_list
