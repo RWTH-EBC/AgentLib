@@ -6,7 +6,7 @@ import os
 import unittest
 from typing import Optional, List
 
-from pydantic import ValidationError
+from pydantic import DirectoryPath, FilePath, ValidationError
 
 from agentlib.core import (
     BaseModule,
@@ -219,6 +219,30 @@ class TestModuleConfig(unittest.TestCase):
             suggestions = ["module_id", "type", "log_level"]
             for suggestion in suggestions:
                 self.assertIn(suggestion, str(e))
+
+    def test_path_field_error(self):
+        """FilePath and DirectoryPath errors must raise a ValidationError that names
+        the field, not a KeyError without the field name."""
+
+        class PathConfig(BaseModuleConfig):
+            devices_file: FilePath
+            data_dir: DirectoryPath
+
+        with self.assertRaises(ValidationError) as cm:
+            _ = PathConfig(
+                _agent_id=self.ag_id,
+                module_id="m",
+                type="x",
+                devices_file=os.path.join("does", "not", "exist.json"),
+                data_dir=os.path.join("does", "not", "exist"),
+            )
+        msg = str(cm.exception)
+        self.assertIn("devices_file", msg)
+        self.assertIn("Path does not point to a file", msg)
+        self.assertIn("path_not_file", msg)
+        self.assertIn("data_dir", msg)
+        self.assertIn("Path does not point to a directory", msg)
+        self.assertIn("path_not_directory", msg)
 
     def test_custom_json_schema(self):
         """Checks that the json schema is implemented correctly, putting log level and
