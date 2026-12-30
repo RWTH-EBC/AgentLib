@@ -97,16 +97,13 @@ def update_default_agent_variable(
     # Setting the shared attribute first allows it to be overwritten by the user config
     if not isinstance(default_var, AgentVariable):
         default_var = AgentVariable(name=field_name)
-        if "alias" not in update_var_with:
-            # need exception here, as the copy below does not cover the default alias
-            default_var.alias = update_var_with["name"]
 
     if default_var.shared is None:
         default_var.shared = make_shared
     agent_variable = default_var.copy(update=update_var_with)
-    # validate the model again, otherwise there can be buggy sources
-    # todo check how this works with attrs variables
-    agent_variable = type(default_var).validate_data(agent_variable.dict())
+    # Revalidate sources and let implicit aliases follow the merged name.
+    exclude = {"alias"} if agent_variable._alias_is_default else None
+    agent_variable = type(default_var).validate_data(agent_variable.dict(exclude=exclude))
     if agent_variable.shared:
         agent_variable.source = Source(agent_id=agent_id)
 

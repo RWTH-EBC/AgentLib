@@ -4,6 +4,7 @@ import itertools
 import logging
 import os
 import unittest
+from copy import deepcopy
 from typing import Optional, List
 
 from pydantic import ValidationError
@@ -106,6 +107,59 @@ class TestModuleConfig(unittest.TestCase):
         cfg = {"shared_variable_fields": ["non_existing_field"]}
         with self.assertRaises(ConfigurationError):
             CustomModuleConfig(_agent_id=self.ag_id, **self.test_config, **cfg)
+
+    def test_alias_after_rename(self):
+        """Only the implicit alias should follow a renamed variable."""
+
+        class Config(BaseModuleConfig):
+            output: AgentVariable = AgentVariable(name="supply_temperature")
+            sensor: AgentVariable = AgentVariable(name="sensor", alias="public")
+            meter: AgentVariable = AgentVariable(name="meter", alias="meter")
+
+        config = Config(
+            _agent_id=self.ag_id,
+            **self.test_config,
+            output={"name": "return_temperature"},
+            sensor={"name": "other_sensor"},
+            meter={"name": "other_meter"},
+        )
+        self.assertEqual(config.output.alias, "return_temperature")
+        self.assertEqual(config.sensor.alias, "public")
+        self.assertEqual(config.meter.alias, "meter")
+
+        override = Config(
+            _agent_id=self.ag_id,
+            **self.test_config,
+            output={"name": "other", "alias": "external"},
+            meter={"name": "reset_meter", "alias": None},
+        )
+        self.assertEqual(override.output.alias, "external")
+        self.assertEqual(override.meter.alias, "reset_meter")
+        self.assertEqual(Config.default("output").alias, "supply_temperature")
+
+    def test_alias_after_copy_and_repeated_rename(self):
+        """A merged variable can itself be used as a module default."""
+
+        class First(BaseModuleConfig):
+            output: AgentVariable = AgentVariable(name="original")
+
+        first = First(
+            _agent_id=self.ag_id, **self.test_config, output={"name": "middle"}
+        )
+
+        class Second(BaseModuleConfig):
+            output: AgentVariable = deepcopy(first.output)
+            pinned: AgentVariable = first.output.copy(update={"alias": "middle"})
+
+        second = Second(
+            _agent_id=self.ag_id,
+            **self.test_config,
+            output={"name": "final"},
+            pinned={"name": "other"},
+        )
+        self.assertEqual(second.output.alias, "final")
+        self.assertEqual(second.pinned.alias, "middle")
+        self.assertEqual(first.output.alias, "middle")
 
     def test_overwrite_default(self):
         """Test the overwrite default behaviour"""

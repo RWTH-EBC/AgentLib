@@ -666,8 +666,19 @@ class AgentVariable(BaseVariable):
     Check the description of each field for further information.
     """
 
+    # Keep provenance out of attrs fields, equality and public serialization.
+    _alias_is_default = False
+
+    def _set_alias(
+        self, _attribute: attrs.Attribute, value: Optional[str]
+    ) -> Optional[str]:
+        """An assignment, even of the current name, overrides the default."""
+        self._alias_is_default = value is None
+        return value
+
     alias: str = field(
         default=None,
+        on_setattr=_set_alias,
         metadata={
             "title": "Alias",
             "description": "Alias, i.e. public name, of the AgentVariable",
@@ -712,6 +723,7 @@ class AgentVariable(BaseVariable):
         """Sets the default value for the alias."""
         if self.alias is None:
             self.alias = self.name
+            self._alias_is_default = True
 
     @classmethod
     def from_json(cls, s: Union[str, bytes], validate=False):
@@ -729,6 +741,21 @@ class AgentVariable(BaseVariable):
         """Convert possible str into source"""
         if isinstance(self.source, str):
             self.source = Source(agent_id=self.source)
+
+    def __copy__(self) -> "AgentVariable":
+        """Copy the alias origin alongside the fields serialized by attrs."""
+        clone = type(self).__new__(type(self))
+        clone.__setstate__(self.__getstate__())
+        clone._alias_is_default = self._alias_is_default
+        return clone
+
+    def __deepcopy__(self, memo: dict) -> "AgentVariable":
+        """Keep alias origin when copying module defaults."""
+        clone = type(self).__new__(type(self))
+        memo[id(self)] = clone
+        clone.__setstate__(deepcopy(self.__getstate__(), memo))
+        clone._alias_is_default = self._alias_is_default
+        return clone
 
     def copy(self, update: Optional[dict] = None, deep: bool = False):
         """Creates a copy of the Variable."""
