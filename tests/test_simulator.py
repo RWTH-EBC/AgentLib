@@ -46,6 +46,13 @@ class DummyModel(Model):
         pass
 
 
+class TimeModel(DummyModel):
+    """Model with the end time of the last simulation step as output."""
+
+    def do_step(self, *, t_start, t_sample=None):
+        self.set("output", t_start + t_sample)
+
+
 class TestSimulator(unittest.TestCase):
     def setUp(self) -> None:
         self.t_start = np.random.randint(2)
@@ -242,6 +249,62 @@ class TestSimulator(unittest.TestCase):
                             pd.notna(res.loc[t, "output"]),
                             f"Expected output at communication time {t}"
                         )
+
+    def test_result_times(self):
+        """Outputs must be stored at the time they belong to, with the inputs."""
+        for offset, t_comm, t_sim in (
+            (0, 60, 1),
+            (0, 5, 2),
+            (100, 60, 1),
+            (0, 0.1, 0.1),
+            (0, 0.5, 1),
+            (0.25, 0.5, 0.1),
+        ):
+            for filename in (None, os.path.join(self.workdir, "times.csv")):
+                with self.subTest(
+                    offset=offset, t_comm=t_comm, t_sim=t_sim, filename=filename
+                ):
+                    config = self._get_module_cfg(
+                        model_config={
+                            "type": {"file": __file__, "class_name": "TimeModel"}
+                        },
+                        t_start=0,
+                        t_stop=1000,
+                        t_sample=t_comm,
+                        t_sample_simulation=t_sim,
+                        result_filename=filename,
+                    )
+                    config["overwrite_result_file"] = True
+                    env = Environment(config={"rt": False, "offset": offset})
+                    agent = Agent(env=env, config={"id": "TestAgent", "modules": []})
+                    simulator = Simulator(config=config, agent=agent)
+                    env.run(until=offset + 20.5 * t_comm)
+                    res = simulator.get_results()
+
+                    self.assertGreaterEqual(len(res), 21)
+                    np.testing.assert_allclose(
+                        res.index, offset + t_comm * np.arange(len(res))
+                    )
+                    np.testing.assert_allclose(res["output"].iloc[1:], res.index[1:])
+                    # The inputs of the last row follow in the next step
+                    self.assertTrue((res["input"].iloc[:-1] == 10).all())
+
+    def test_result_times_real_time(self):
+        """In real time, the inputs must be stored in the row of the outputs."""
+        config = self._get_module_cfg(
+            t_start=0,
+            t_stop=1000,
+            t_sample=0.1,
+            t_sample_simulation=0.1,
+            result_filename=None,
+        )
+        env = Environment(config={"rt": True, "strict": False})
+        agent = Agent(env=env, config={"id": "TestAgent", "modules": []})
+        simulator = Simulator(config=config, agent=agent)
+        env.run(until=0.55)
+        res = simulator.get_results()
+        self.assertEqual(len(res), 7)
+        self.assertTrue((res["input"].iloc[:-1] == 10).all())
 
     def test_wrong_causality(self):
         with self.assertRaises(ValidationError):
