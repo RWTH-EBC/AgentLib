@@ -569,7 +569,8 @@ class Simulator(BaseModule):
             # Ensure the result buffer has the correct initial inputs
             in_values = [var.value for var in self._input_vars]
             self._result.initialize_inputs(in_values)
-            self._result.initialize_outputs(self.env.time)
+            self._last_communication_time = self.env.time
+            self._result.initialize_outputs(self._last_communication_time)
             # Prevent false positive "input change" log at t=0 due to initialization callbacks
             self._inputs_changed_since_last_results_saving = False
         while True:
@@ -597,7 +598,11 @@ class Simulator(BaseModule):
                 if self._inputs_changed_since_last_results_saving or full_comm_step:
                     if self.config.save_results:
                         # Create row: [t=Current, Out=NaN, In=New]
-                        self._log_inputs(self.env.time,
+                        # At communication boundaries, use the time of the stored
+                        # outputs, as env.time moves on between the steps in real time.
+                        input_time = (self._last_communication_time if full_comm_step
+                                      else self.env.time)
+                        self._log_inputs(input_time,
                                          capture_all_inputs=self.config.capture_all_inputs)
                     self._inputs_changed_since_last_results_saving = False
 
@@ -613,24 +618,18 @@ class Simulator(BaseModule):
                     self._result.update_current_outputs(out_values)
 
                 # 5. Write results
-                if self.config.save_results:
+                if self.config.save_results and i == len(t_samples) - 2:
                     # Since simulation has been performed, the model and its results are
-                    # already a time step ahead
-                    current_time = self.env.time + self.config.t_sample_simulation
-                    if ((current_time - self._last_communication_time) >=
-                            self.config.t_sample_communication):
-                        # Update time tracker for communication
-                        self._last_communication_time = ((current_time //
-                                                         self.config.t_sample_communication) *
-                                                         self.config.t_sample_communication)
-                        # Check if we need to write to disk, do this before storing
-                        # outputs, to initialize the new row after dumping the results
-                        self._check_and_write_to_disk(self.env.time +
-                                                      self.config.t_sample_simulation)
+                    # already a time step ahead. The last sub-step always ends at the
+                    # next communication time.
+                    self._last_communication_time = self.env.time + dt_sim
+                    # Check if we need to write to disk, do this before storing
+                    # outputs, to initialize the new row after dumping the results
+                    self._check_and_write_to_disk(self._last_communication_time)
 
-                        # Log the outputs resulting from the step we just finished.
-                        # These will be paired with the inputs active for the next simulation step.
-                        self._log_outputs(self._last_communication_time)
+                    # Log the outputs resulting from the step we just finished.
+                    # These will be paired with the inputs active for the next simulation step.
+                    self._log_outputs(self._last_communication_time)
 
                 # 6. Wait for the environment
                 yield self.env.timeout(dt_sim)
