@@ -1,7 +1,9 @@
 """Module to test all datamodels in the agentlib"""
 
 import unittest
+from inspect import signature
 
+import attrs
 import numpy as np
 import pandas as pd
 
@@ -203,6 +205,19 @@ class TestVariables(unittest.TestCase):
         config.update({"alias": custom_alias})
         internal = datamodels.AgentVariable.validate_data(config)
         self.assertEqual(internal.alias, custom_alias)
+
+    def test_alias_origin_is_private(self):
+        """Equal public values have the same representation regardless of origin."""
+        implicit = datamodels.AgentVariable(name="meter")
+        explicit = datamodels.AgentVariable(name="meter", alias="meter")
+        self.assertEqual(implicit, explicit)
+        self.assertEqual(implicit.dict(), explicit.dict())
+        self.assertEqual(implicit.json(), explicit.json())
+        self.assertEqual(attrs.asdict(implicit), implicit.dict())
+        params = signature(datamodels.AgentVariable).parameters
+        self.assertIsNone(params["alias"].default)
+        self.assertEqual(params.keys(), implicit.dict().keys())
+        self.assertEqual(datamodels.AgentVariable(**implicit.dict()), implicit)
 
     def test_source_parsing(self):
         """Test if source parsing works"""
