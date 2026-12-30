@@ -105,6 +105,11 @@ class CSVDataSourceConfig(BaseModuleConfig):
                     f"{', '.join(missing_columns)}"
                 )
         self.transform_to_numeric_index(self.data)
+        if self.data.index[-1] < 0:
+            raise ValueError(
+                f"The data_offset {self.data_offset} is larger than the time span "
+                f"covered by the data."
+            )
         return self
 
 
@@ -116,9 +121,13 @@ class CSVDataSource(BaseModule):
         super().__init__(config=config, agent=agent)
 
         data = self.config.data
+        if self.config.outputs:
+            # Same columns in the same order as the outputs, see process()
+            data = data[[output.name for output in self.config.outputs]]
 
-        # Interpolate the dataframe
-        start_time = data.index[0]
+        # Interpolate the dataframe. The data_offset is already subtracted from the
+        # index, so with an offset the data before time 0 is skipped.
+        start_time = max(data.index[0], 0.0)
         end_time = data.index[-1]
         new_index = np.arange(
             start_time, end_time + self.config.t_sample, self.config.t_sample
