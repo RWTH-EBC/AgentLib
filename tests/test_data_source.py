@@ -122,6 +122,57 @@ class TestCSVDataSource(unittest.TestCase):
         last_data = data_source._get_next_data()
         self.assertEqual(last_data, data_source.data_tuples[-1])
 
+    def run_data_source(self, until=3, **kwargs):
+        """Run a data source and return the sent values of each output."""
+        data = pd.DataFrame(
+            {"col1": np.arange(6.0), "col2": np.arange(100.0, 106.0)},
+            index=np.arange(6.0),
+        )
+        config = self.get_data_source_config(data=data, **kwargs)
+        config["type"] = "csv_data_source"
+        env = Environment(config=self.env_config)
+        agent = Agent(env=env, config={"id": "sender", "modules": [config]})
+        sent = {}
+        agent.data_broker.register_callback(
+            alias=None,
+            source=None,
+            callback=lambda var: sent.setdefault(var.name, []).append(var.value),
+        )
+        env.run(until=until)
+        return sent
+
+    def test_outputs_match_columns(self):
+        """Each output has to send the column with its name."""
+        col1, col2 = [0, 1, 2], [100, 101, 102]
+        for names, expected in (
+            (["col1", "col2"], {"col1": col1, "col2": col2}),
+            (["col2", "col1"], {"col1": col1, "col2": col2}),
+            (["col2"], {"col2": col2}),
+        ):
+            with self.subTest(outputs=names):
+                sent = self.run_data_source(outputs=[{"name": n} for n in names])
+                self.assertEqual(sent, expected)
+
+    def test_data_offset_sent_values(self):
+        """With an offset, the first sent value is the one at the offset."""
+        outputs = [{"name": "col1"}]
+        for offset, t_sample, expected in (
+            (2, 1, [2, 3, 4]),
+            (pd.Timedelta(seconds=2), 1, [2, 3, 4]),
+            (2.5, 1, [2.5, 3.5, 4.5]),
+            (1, 2, [1, 3]),
+        ):
+            with self.subTest(offset=offset, t_sample=t_sample):
+                sent = self.run_data_source(
+                    outputs=outputs, data_offset=offset, t_sample=t_sample
+                )
+                self.assertEqual(sent["col1"], expected)
+
+    def test_data_offset_larger_than_data(self):
+        config = self.get_data_source_config(data_offset=301)
+        with self.assertRaises(ValueError):
+            CSVDataSource(config=config, agent=self.agent)
+
     def tearDown(self):
         if os.path.exists("test_df.csv"):
             os.remove("test_df.csv")
